@@ -1343,7 +1343,27 @@ finally:
     return keyed
 
 
-def installer_command(c, phases, extra=None, stores=None):
+def copy_source(args):
+    # Where the target gets store paths: cache.nixos.org (nixos-anywhere default)
+    # or this machine over SSH (--no-substitute-on-destination).
+    source = getattr(args, "copy_from", None)
+    if source:
+        return source
+    if args.force or not sys.stdin.isatty():
+        print("Store paths: cache (--copy-from local sends them over SSH).", file=sys.stderr)
+        return "cache"
+    try:
+        answer = input("Store paths for the target: cache (it downloads from cache.nixos.org) or "
+                       "local (this machine sends them over SSH)? [cache/local, empty = cache]: ")
+    except EOFError:
+        raise Error("Cancelled; store path source not chosen") from None
+    answer = answer.strip().lower() or "cache"
+    if answer not in ("cache", "local"):
+        raise Error("Cancelled; store path source must be cache or local")
+    return answer
+
+
+def installer_command(c, phases, extra=None, stores=None, source="cache"):
     # Upstream hardcodes insecure SSH defaults. Repeated SSH options do NOT fix
     # them (OpenSSH uses the first value). Require the authenticated wrapper
     # preflight and a trusted network; document this upstream limitation.
@@ -1354,6 +1374,8 @@ def installer_command(c, phases, extra=None, stores=None):
         cmd += ["--extra-files", str(extra)]
     if stores:
         cmd += ["--store-paths", stores["disko"], stores["system"]]
+    if source == "local":
+        cmd.append("--no-substitute-on-destination")
     return cmd
 
 
@@ -1563,6 +1585,7 @@ def install(args, repo, state, host):
         raise Error("Invalid installation attempt marker; inspect recovery")
     c = plan_data["connection"]
     disk = plan_data["identity"]["disk"]
+    source = copy_source(args)
     confirm_install_warnings(args.force, args.name, c["address"], disk, previous)
     c, fresh, password = detect_install_environment(plan_data, state, repo)
     validate_install_inventory(fresh, plan_data)
@@ -1589,7 +1612,7 @@ def install(args, repo, state, host):
         del password, auth
         installer = installer_connection(c, state, plan_data["source_host_key"])
         print("Booting the NixOS installer; installation will continue automatically.")
-        cmd = installer_command(c, "kexec", stores=checked)
+        cmd = installer_command(c, "kexec", stores=checked, source=source)
         result = subprocess.run(cmd, timeout=1200)
         if result.returncode:
             raise Error(f"Kexec stage failed (exit {result.returncode}); inspect recovery, do not retry blindly",
@@ -1612,7 +1635,7 @@ def install(args, repo, state, host):
         raise Error("Checked inputs changed or build was garbage-collected during installation; repeat check")
     bootstrap_check(credentials, repo)
     write_json(attempt, {"identity": identity(fresh), "time": dt.datetime.now(dt.timezone.utc).isoformat()}, overwrite_confirmed=True)
-    result = subprocess.run(installer_command(c, "disko,install,reboot", bootstrap, checked), timeout=3600)
+    result = subprocess.run(installer_command(c, "disko,install,reboot", bootstrap, checked, source), timeout=3600)
     if result.returncode:
         raise Error(f"Installation failed (exit {result.returncode}); use recovery, no automatic destructive retry",
                     details={"tool": "nix", "stage": "disko/install/reboot", "exit_code": result.returncode,
@@ -1972,6 +1995,8 @@ def parser():
     q.add_argument("name")
     q.add_argument("--force", action="store_true",
                    help="display and automatically accept the single installation/erasure confirmation, including repeat installs; no installer key input")
+    q.add_argument("--copy-from", choices=("cache", "local"),
+                   help="store paths for the target: downloaded from cache.nixos.org (cache) or sent over SSH from here (local); (default: asked in a terminal; cache with --force or without a terminal)")
     q = sub.add_parser("verify", help="production SSH, services, ports, REALITY and WARP acceptance",
                        formatter_class=DefaultsHelpFormatter)
     q.add_argument("name")

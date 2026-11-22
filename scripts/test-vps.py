@@ -2163,7 +2163,7 @@ class WorkflowTests(unittest.TestCase):
         return key
 
     def install_args(self):
-        return argparse.Namespace(name="vps-test", force=True)
+        return argparse.Namespace(name="vps-test", force=True, copy_from="cache")
 
     def install_mocks(self, fresh):
         stack = contextlib.ExitStack()
@@ -2427,6 +2427,35 @@ class WorkflowTests(unittest.TestCase):
         with patch.object(V.sys.stdin, "isatty", return_value=True), \
              patch("builtins.input", side_effect=EOFError), self.assertRaisesRegex(V.Error, "Cancelled"):
             V.confirm_install_warnings(False, "vps-test", "203.0.113.5", disk)
+
+    def test_copy_source_question_and_installer_argv(self):
+        cases = {"empty": ("", "cache"), "local": (" Local ", "local"), "cache": ("cache", "cache")}
+        for label, (answer, source) in cases.items():
+            with self.subTest(label), patch.object(V.sys.stdin, "isatty", return_value=True), \
+                 patch("builtins.input", return_value=answer) as prompt:
+                self.assertEqual(V.copy_source(argparse.Namespace(force=False, copy_from=None)), source)
+            prompt.assert_called_once()
+        with patch.object(V.sys.stdin, "isatty", return_value=True), patch("builtins.input", return_value="usb"), \
+             self.assertRaisesRegex(V.Error, "cache or local"):
+            V.copy_source(argparse.Namespace(force=False, copy_from=None))
+        with patch.object(V.sys.stdin, "isatty", return_value=True), patch("builtins.input", side_effect=EOFError), \
+             self.assertRaisesRegex(V.Error, "Cancelled"):
+            V.copy_source(argparse.Namespace(force=False, copy_from=None))
+        for namespace, source in ((argparse.Namespace(force=True, copy_from=None), "cache"),
+                                  (argparse.Namespace(force=False, copy_from="local"), "local")):
+            with patch.object(V.sys.stdin, "isatty", return_value=True), patch("builtins.input") as prompt, \
+                 contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(V.copy_source(namespace), source)
+            prompt.assert_not_called()
+        with patch.object(V.sys.stdin, "isatty", return_value=False), patch("builtins.input") as prompt, \
+             contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(V.copy_source(argparse.Namespace(force=False, copy_from=None)), "cache")
+        prompt.assert_not_called()
+        c = {"user": "root", "address": "203.0.113.5", "port": 22, "key": "/k"}
+        self.assertNotIn("--no-substitute-on-destination", V.installer_command(c, "kexec"))
+        self.assertEqual(V.installer_command(c, "kexec", source="local")[-1], "--no-substitute-on-destination")
+        self.assertEqual(V.parser().parse_args(["install", "vps-test"]).copy_from, None)
+        self.assertEqual(V.parser().parse_args(["install", "vps-test", "--copy-from", "local"]).copy_from, "local")
 
     def test_install_parser_defaults_and_removed_flags(self):
         self.assertFalse(V.parser().parse_args(["install", "vps-test"]).force)
