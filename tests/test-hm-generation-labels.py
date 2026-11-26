@@ -250,7 +250,8 @@ if kind == "nix":
         help_text = self.run_hm("--help").stdout
         self.assertNotIn("flake-update", help_text)
         self.assertIn("  pull [MARK] [args]", help_text)
-        self.assertIn("  update [MARK] [args]", help_text)
+        self.assertIn("  update  ", help_text)
+        self.assertNotIn("update [MARK]", help_text)
 
 
 if __name__ == "__main__":

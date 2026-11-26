@@ -220,7 +220,7 @@ in
             build [args]           nixos-rebuild build
             switch [args]          nixos-rebuild switch (boot label from the commit subject)
             pull [args]            git pull --ff-only, then switch
-            update [args]          update the flake inputs, commit them, switch
+            update                 update the flake inputs and commit flake.lock
             diff-closures [ID]     closure diff: next build, or generation ID, vs the running system
 
           generations:
@@ -234,7 +234,7 @@ in
             build                  build the configuration without activating it
             switch [MARK] [args]   activate, marking the result if MARK is given
             pull [MARK] [args]     git pull --ff-only, then switch
-            update [MARK] [args]   update the flake inputs, commit them, switch
+            update                 update the flake inputs and commit flake.lock
             diff-closures [ID|NAME] closure diff: next build, or ID/mark, vs the active generation
             news [args]            show Home Manager news for the selected configuration
 
@@ -541,7 +541,10 @@ in
               exec "$0" switch "$@"
               ;;
             update)
-              [[ $backend == nixos ]] && reject_mark "$@"
+              if (( $# > 0 )); then
+                echo "hm update: аргументы не принимаются; активация — отдельно через hm switch" >&2
+                exit 1
+              fi
               nix flake update --flake "$flake"
 
               # Committed here rather than left in the working tree, because a
@@ -553,10 +556,6 @@ in
               if ! git -C "$flake" diff --cached --quiet -- flake.lock; then
                 git -C "$flake" commit -m "flake.lock: update inputs"
               fi
-
-              # "$0", not `hm`: this must reach the switch even when the profile
-              # that puts hm on PATH is mid-rebuild.
-              exec "$0" switch "$@"
               ;;
             generations)
               if [[ $backend == nixos ]]; then

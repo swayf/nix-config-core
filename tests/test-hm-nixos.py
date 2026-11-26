@@ -172,11 +172,14 @@ class NixosBackendTests(unittest.TestCase):
         self.assertIn("new.nix", result.stderr)
 
     def test_mark_is_refused_before_pull_or_build(self):
-        for cmd in ("switch", "pull", "update"):
+        for cmd in ("switch", "pull"):
             with self.subTest(cmd=cmd):
                 result = self.run_hm(cmd, "stable")
                 self.assertEqual(result.returncode, 1)
                 self.assertIn("'stable' не принят", result.stderr)
+        result = self.run_hm("update", "stable")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("аргументы не принимаются", result.stderr)
         self.assertEqual(self.events(), [])
 
     def test_rollback(self):

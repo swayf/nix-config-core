@@ -93,7 +93,7 @@ _hm() {
     'push:отправить core, затем HM и аннотированные теги'
     'build:собрать конфигурацию без активации'
     'pull:git pull --ff-only и активировать конфигурацию'
-    'update:обновить входы флейка и переключиться'
+    'update:обновить входы флейка и закоммитить flake.lock'
     'diff-closures:сравнить замыкания поколений'
   )
   if [[ $_hm_backend == nixos ]]; then
@@ -123,7 +123,7 @@ _hm() {
     return
   fi
 
-  # nixos: no marks; switch/pull/update take nixos-rebuild flags from the start.
+  # nixos: no marks; switch/pull take nixos-rebuild flags from the start.
   # commit falls through to the shared case below.
   if [[ $_hm_backend == nixos ]]; then
     case ${words[2]} in
@@ -131,7 +131,7 @@ _hm() {
         (( CURRENT == 3 )) && _hm_system_generations
         return
         ;;
-      switch|pull|update|build|generations)
+      switch|pull|build|generations)
         _default
         return
         ;;
@@ -167,7 +167,9 @@ _hm() {
         _describe -t options 'опция' opts
       fi
       ;;
-    switch|pull|update)
+    update)
+      ;;
+    switch|pull)
       # The first word is a new mark name, the rest are home-manager flags.
       (( CURRENT > 3 )) && _default
       ;;
