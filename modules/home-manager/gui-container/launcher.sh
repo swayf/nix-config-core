@@ -159,6 +159,17 @@ select_gpu() {
     esac
   done
 }
+IFS=' ' read -r -a camera_devices <<< "${GUI_CAMERA_DEVICES:-}"
+camera_fingerprint() {
+  local device
+  for device in "${camera_devices[@]}"; do
+    if [[ ! $device =~ ^/dev/video[0-9]+$ || ! -c $device || ! -r $device || ! -w $device ]]; then
+      printf 'Camera device is not an accessible /dev/videoN node: %s\n' "$device" >&2
+      return 1
+    fi
+    stat -Lc '%n:%d:%i:%t:%T' -- "$device" || return 1
+  done
+}
 doctor() {
   select_gpu
   [[ $(p info --format '{{.Host.OCIRuntime.Name}} {{.Host.Security.Rootless}}') == 'crun true' ]] || {
@@ -168,6 +179,7 @@ doctor() {
   if [[ -n $GUI_GPU ]]; then
     [[ -c $GUI_GPU && -r $GUI_GPU && -w $GUI_GPU ]] || { echo "No access to $GUI_GPU" >&2; return 1; }
   fi
+  camera_fingerprint >/dev/null || return 1
   echo 'Rootless crun and devices: OK'
 }
 # Show elapsed time without polluting command stdout or inheriting the lock.
@@ -292,15 +304,23 @@ up() {
     }
     audio_args+=(--mount "type=bind,src=$pulse_socket,dst=/run/host-pulse,ro=true" --env PULSE_SERVER=unix:/run/host-pulse)
   fi
+  local camera_device camera_spec
+  camera_spec=$(camera_fingerprint) || return 1
   select_gpu
+  if [[ -n $GUI_GPU ]] || (( ${#camera_devices[@]} )); then
+    device_args+=(--group-add=keep-groups)
+  fi
   if [[ -n $GUI_GPU ]]; then
-    device_args+=(--device="$GUI_GPU" --group-add=keep-groups --env LIBGL_ALWAYS_SOFTWARE=0)
+    device_args+=(--device="$GUI_GPU" --env LIBGL_ALWAYS_SOFTWARE=0)
   else
     device_args+=(--env LIBGL_ALWAYS_SOFTWARE=1)
   fi
-  # Socket inode changes at logout/restart, even if its path stays the same.
+  for camera_device in "${camera_devices[@]}"; do
+    device_args+=(--device="$camera_device:$camera_device:rw")
+  done
+  # Sockets and camera nodes may be replaced at the same path.
   session_spec=$(printf '%s\n' "$GUI_SPEC" "$wayland_socket" "$(stat -Lc '%d:%i' "$wayland_socket")" \
-    "$pulse_socket" "$(if [[ -n $pulse_socket ]]; then stat -Lc '%d:%i' "$pulse_socket"; fi)" "$GUI_GPU" | sha256sum)
+    "$pulse_socket" "$(if [[ -n $pulse_socket ]]; then stat -Lc '%d:%i' "$pulse_socket"; fi)" "$GUI_GPU" "$camera_spec" | sha256sum)
   session_spec=${session_spec%% *}
   if running "$work" && running "$gateway" \
     && [[ $(p inspect --format '{{.ImageName}}' "$work") == "$GUI_IMAGE_REF" \

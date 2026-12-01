@@ -408,7 +408,7 @@ sys.exit(status)
     def cleanup_fixture(self, running=False):
         stat = (self.root / "wayland").stat()
         spec = hashlib.sha256(
-            f"test\n{self.root / 'wayland'}\n{stat.st_dev}:{stat.st_ino}\n\n\n\n".encode()
+            f"test\n{self.root / 'wayland'}\n{stat.st_dev}:{stat.st_ino}\n\n\n\n\n".encode()
         ).hexdigest()
         self.state.write_text(json.dumps({
             "calls": [],
@@ -496,8 +496,9 @@ sys.exit(status)
             directory.mkdir(parents=True)
             if vendor is not None:
                 (directory / "vendor").write_text(vendor + "\n")
+        source = self.launcher.read_text()
         self.launcher = self.root / "launcher.sh"
-        self.launcher.write_text(LAUNCHER.read_text().replace(
+        self.launcher.write_text(source.replace(
             "/dev/dri/renderD", str(devices / "renderD")).replace(
             "/sys/class/drm", str(sysfs)))
         return devices
@@ -541,6 +542,70 @@ sys.exit(status)
         create = [c for c in self.data()["calls"] if c[:3] == ["create", "--name", "hm-gui"]][-1]
         self.assertIn("LIBGL_ALWAYS_SOFTWARE=1", create)
         self.assertFalse(any(c.startswith("--device=") for c in create))
+
+    def camera_fixture(self):
+        if os.geteuid() == 0:
+            self.skipTest("up and doctor require a non-root user")
+        source = self.launcher.read_text()
+        self.launcher = self.root / "launcher.sh"
+        self.launcher.write_text(source.replace("^/dev/video", "^" + str(self.root / "video"))
+                                 .replace("/dev/net/tun", "/dev/null"))
+        device = self.root / "video0"
+        device.symlink_to("/dev/null")
+        return device
+
+    def test_camera_is_opt_in_and_only_exposed_to_the_gui(self):
+        device = self.camera_fixture()
+        for gpu in (False, True):
+            with self.subTest(gpu=gpu):
+                if gpu:
+                    self.gpu_fixture(["0x8086"])
+                self.cleanup_fixture()
+                env = dict(self.env, GUI_CAMERA_DEVICES=str(device), GUI_GPU_AUTO=str(int(gpu)))
+                self.ok(self.launch("doctor", env=env))
+                self.ok(self.launch("up", env=env))
+                gateway, gui = [c for c in self.data()["calls"] if c[0] == "create"]
+                self.assertIn(f"--device={device}:{device}:rw", gui)
+                self.assertEqual(gui.count("--group-add=keep-groups"), 1)
+                self.assertEqual([arg for arg in gateway if arg.startswith("--device=")],
+                                 ["--device=/dev/null"])
+                self.assertNotIn("--group-add=keep-groups", gateway)
+
+        self.ok(self.launch("up"))
+        gui = [c for c in self.data()["calls"] if c[:3] == ["create", "--name", "hm-gui"]][-1]
+        self.assertFalse(any(c.startswith("--device=") for c in gui))
+        self.assertNotIn("--group-add=keep-groups", gui)
+
+    def test_camera_replacement_recreates_the_container_at_the_same_path(self):
+        device = self.camera_fixture()
+        env = dict(self.env, GUI_CAMERA_DEVICES=str(device))
+        self.cleanup_fixture()
+        self.ok(self.launch("up", env=env))
+        self.ok(self.launch("up", env=env))
+        self.assertEqual(sum(c[0] == "create" for c in self.data()["calls"]), 2)
+        device.unlink()
+        device.symlink_to("/dev/zero")
+        self.ok(self.launch("up", env=env))
+        self.assertEqual(sum(c[0] == "create" for c in self.data()["calls"]), 4)
+
+    def test_missing_or_invalid_camera_leaves_running_containers_intact(self):
+        device = self.camera_fixture()
+        device.unlink()
+        self.cleanup_fixture(running=True)
+        before = self.data()["containers"]
+        non_device = self.root / "video1"
+        non_device.touch()
+        for node in (device, non_device, Path("/dev/null")):
+            with self.subTest(node=node):
+                env = dict(self.env, GUI_CAMERA_DEVICES=str(node))
+                for command in ("up", "doctor"):
+                    result = self.launch(command, env=env)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(f"Camera device is not an accessible /dev/videoN node: {node}",
+                                  result.stderr)
+                self.assertEqual(self.data()["containers"], before)
+                self.assertFalse(any(c[0] in ("rm", "create", "load", "start")
+                                     for c in self.data()["calls"]))
 
     def test_gpu_selection_change_recreates_cached_container(self):
         self.require_devices()
@@ -599,7 +664,8 @@ sys.exit(status)
         shared = self.root / "shared"
         shared.mkdir()
         (shared / "marker").write_text("shared")
-        env = dict(self.env, GUI_GPU="/missing-device", GUI_AUDIO="1")
+        env = dict(self.env, GUI_GPU="/missing-device", GUI_AUDIO="1",
+                   GUI_CAMERA_DEVICES="/missing-camera")
         env.pop("XDG_RUNTIME_DIR", None)
         env.pop("WAYLAND_DISPLAY", None)
         self.ok(self.launch("rebuild", env=env))

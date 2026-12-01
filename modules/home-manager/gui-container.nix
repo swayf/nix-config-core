@@ -60,6 +60,7 @@ let
       }
       export GUI_GPU_AUTO=${if cfg.graphics.autoDetect then "1" else "0"}
       export GUI_AUDIO=${if cfg.audio.enable then "1" else "0"}
+      export GUI_CAMERA_DEVICES=${lib.escapeShellArg (lib.concatStringsSep " " cfg.camera.devices)}
       export GUI_WAYLAND_SOCKET=${
         lib.escapeShellArg (if cfg.waylandSocket == null then "" else cfg.waylandSocket)
       }
@@ -71,6 +72,7 @@ let
               sharedDirectory
               graphics
               audio
+              camera
               waylandSocket
               ;
             launcher = builtins.readFile ./gui-container/launcher.sh;
@@ -268,6 +270,13 @@ in
       type = lib.types.bool;
       default = false;
       description = "Expose host PulseAudio/PipeWire-Pulse. Permits both playback and microphone capture.";
+    };
+    camera.devices = lib.mkOption {
+      type = lib.types.listOf (lib.types.strMatching "/dev/video[0-9]+");
+      default = [ ];
+      apply = lib.unique;
+      example = [ "/dev/video0" ];
+      description = "Explicit host V4L2 capture nodes accessible to all GUI container processes. Each node must be readable and writable at startup.";
     };
     image = lib.mkOption {
       type = lib.types.package;
