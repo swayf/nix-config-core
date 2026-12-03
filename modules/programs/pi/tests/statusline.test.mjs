@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { test } from "node:test";
+import { mock, test } from "node:test";
+
+test.beforeEach(() => {
+  mock.timers.enable({ apis: ["Date", "setTimeout"], now: new Date(2026, 4, 17, 9, 5) });
+});
+test.afterEach(() => mock.timers.reset());
 
 const stripAnsi = s => s.replace(/\x1b\[[0-9;]*m/g, "");
 const tuiStub = String.raw`
@@ -79,7 +84,7 @@ function harness(mode = "tui", agentDir = "/test/.pi/agent") {
 test("restores the former single-line footer without bell and preserves limits/stats", () => {
   const h = harness();
   h.statuses.set("web", "web ready");
-  assert.equal(h.status(), "home-manager │ Opus 5.5 · high │ ctx 6%/1M │ 5h 16% ↻10m │ 7d 8% ↻20h50m (/work/home-manager · git main · session task · ↑1.2k ↓12 · R10 W0 · $0.123 · устарело · web ready)".padEnd(295) + "agent");
+  assert.equal(h.status(), "home-manager │ Opus 5.5 · high │ ctx 6%/1M │ 5h 16% ↻10m │ 7d 8% ↻20h50m (/work/home-manager · git main · session task · ↑1.2k ↓12 · R10 W0 · $0.123 · устарело · web ready)".padEnd(287) + "agent │ 09:05");
   assert.equal(h.footer().render(300).length, 1);
   assert.equal(h.footer().handleMouse, undefined);
   assert.equal(h.handlers.agent_settled, undefined);
@@ -89,14 +94,16 @@ test("restores the former single-line footer without bell and preserves limits/s
   }
 });
 
-test("right-aligns standard and custom profile names and reserves space on narrow terminals", () => {
-  for (const profile of ["code", "wiki", "general", "custom-profile"]) {
+test("right-aligns the profile and clock, hiding the clock before clipping the profile", () => {
+  for (const profile of ["code", "design", "wiki", "general", "custom-profile"]) {
     const h = harness("tui", `/test/.pi/profiles/${profile}/`);
-    for (const width of [profile.length, profile.length + 1, 20, 80, 120, 300]) {
+    const right = `${profile} │ 09:05`;
+    for (const width of [profile.length, profile.length + 1, right.length - 1, right.length, 80, 120, 300]) {
+      const suffix = width >= right.length ? right : profile;
       const line = h.status(width);
       assert.equal(visibleWidth(h.rawStatus(width)), width);
-      assert.ok(line.endsWith(profile), line);
-      if (width > profile.length) assert.equal(line.at(-profile.length - 1), " ");
+      assert.ok(line.endsWith(suffix), line);
+      if (width > suffix.length) assert.equal(line.at(-suffix.length - 1), " ");
     }
     for (let width = 0; width < profile.length; width++) {
       assert.equal(visibleWidth(h.rawStatus(width)), width);
@@ -106,8 +113,25 @@ test("right-aligns standard and custom profile names and reserves space on narro
 
 test("uses the custom agent directory name and keeps it on one line", () => {
   const h = harness("tui", "/elsewhere/research\nprofile");
-  assert.ok(h.status().endsWith("research profile"));
+  assert.ok(h.status().endsWith("research profile │ 09:05"));
   assert.ok(!h.status().includes("\n"));
+});
+
+test("redraws while idle on minute boundaries and stops when the footer is disposed", () => {
+  mock.timers.setTime(new Date(2026, 4, 17, 23, 59, 59, 750).getTime());
+  const h = harness();
+  assert.match(h.status(), /agent │ 23:59$/);
+  mock.timers.tick(249);
+  assert.equal(h.renders(), 0);
+  mock.timers.tick(1);
+  assert.equal(h.renders(), 1);
+  assert.match(h.status(), /agent │ 00:00$/);
+  mock.timers.tick(60_000);
+  assert.equal(h.renders(), 2);
+  assert.match(h.status(), /agent │ 00:01$/);
+  h.footer().dispose();
+  mock.timers.tick(60_000);
+  assert.equal(h.renders(), 2);
 });
 
 test("colors project/model and dims separators, reasoning, reset times and extras", () => {
@@ -155,7 +179,7 @@ test("missing context/model or limits are not invented", () => {
   h.ctx.getContextUsage = () => undefined;
   h.statuses.set("codex-limits", "Codex: лимиты загружаются…");
   assert.match(h.status(), /^home-manager │ no-model │ ctx \?%\/0 \(/);
-  assert.match(h.status(), /Codex: лимиты загружаются…\) +agent$/);
+  assert.match(h.status(), /Codex: лимиты загружаются…\) +agent │ 09:05$/);
   h.ctx.model = { id: "fallback", reasoning: false, contextWindow: 200000 };
   h.ctx.getContextUsage = () => ({ percent: null, contextWindow: 200000 });
   h.statuses.delete("codex-limits");
@@ -170,8 +194,12 @@ test("model changes, session replacement and shutdown use fresh state", () => {
   assert.match(h.status(), /│ new-model │/);
   h.handlers.session_start({ reason: "resume" }, ctx);
   assert.equal(h.unsubscribed(), 1);
+  mock.timers.tick(60_000);
+  assert.equal(h.renders(), 2);
   h.handlers.session_shutdown({}, ctx);
   assert.deepEqual(h.footer().render(120), []);
+  mock.timers.tick(60_000);
+  assert.equal(h.renders(), 2);
   h.footer().dispose();
   assert.equal(h.unsubscribed(), 2);
 });

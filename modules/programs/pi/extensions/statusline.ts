@@ -5,6 +5,8 @@ import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 const formatTokens = (n: number) => n < 1000 ? String(n)
   : n < 1_000_000 ? `${Number((n / 1000).toFixed(1))}k` : `${Number((n / 1_000_000).toFixed(1))}M`;
 const singleLine = (text: string) => text.replace(/[\r\n\t]/g, " ");
+const minuteMs = 60_000;
+const twoDigits = (n: number) => String(n).padStart(2, "0");
 // Match the Claude statusline's terminal palette, independent of Pi's theme.
 const color = (code: number, text: string) => `\x1b[${code}m${text}\x1b[0m`;
 const percent = (text: string, remaining = false) => {
@@ -18,6 +20,11 @@ const percent = (text: string, remaining = false) => {
 export default function (pi: ExtensionAPI) {
   let context: ExtensionContext | undefined;
   let requestRender = () => {};
+  let clockTimer: ReturnType<typeof setTimeout> | undefined;
+  const stopClock = () => {
+    clearTimeout(clockTimer);
+    clockTimer = undefined;
+  };
 
   pi.on("session_start", (_event, ctx) => {
     context = ctx;
@@ -27,6 +34,15 @@ export default function (pi: ExtensionAPI) {
       const redraw = () => tui.requestRender();
       requestRender = redraw;
       const unsubscribe = footerData.onBranchChange(redraw);
+      const scheduleClock = () => {
+        clockTimer = setTimeout(() => {
+          scheduleClock();
+          redraw();
+        }, minuteMs - Date.now() % minuteMs);
+        clockTimer.unref();
+      };
+      stopClock();
+      scheduleClock();
       let cachedSession: string | undefined;
       let cachedLeaf: string | null | undefined;
       let totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
@@ -35,7 +51,10 @@ export default function (pi: ExtensionAPI) {
         invalidate() {},
         dispose() {
           unsubscribe();
-          if (requestRender === redraw) requestRender = () => {};
+          if (requestRender === redraw) {
+            stopClock();
+            requestRender = () => {};
+          }
         },
         render(width: number): string[] {
           const current = context;
@@ -100,8 +119,10 @@ export default function (pi: ExtensionAPI) {
               }
             } else extras.push(status);
           }
-          // Reserve the right edge for the profile, even when details are clipped.
-          const right = truncateToWidth(dim(profile), width);
+          const now = new Date();
+          const profileWithClock = `${profile} │ ${twoDigits(now.getHours())}:${twoDigits(now.getMinutes())}`;
+          // Drop the clock before clipping the profile itself.
+          const right = truncateToWidth(dim(visibleWidth(profileWithClock) <= width ? profileWithClock : profile), width);
           const rightWidth = visibleWidth(right);
           const left = truncateToWidth(primary.join(dim(" │ ")) + dim(` (${extras.join(" · ")})`),
             Math.max(0, width - rightWidth - 1));
@@ -114,6 +135,7 @@ export default function (pi: ExtensionAPI) {
   pi.on("model_select", (_event, ctx) => { context = ctx; requestRender(); });
   pi.on("agent_start", (_event, ctx) => { context = ctx; });
   pi.on("session_shutdown", () => {
+    stopClock();
     context = undefined;
     requestRender = () => {};
   });
