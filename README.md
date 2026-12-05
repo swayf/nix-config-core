@@ -23,6 +23,7 @@ Reusable core under incremental migration. Reviewed groups:
 | Agents software API | Explicit caller packages/resources composition; no recipes or personal defaults |
 | Agents Radar recipe R2 | Opt-in caller-pinned Radar package with paired-Herdr patch requirement; no activation |
 | Agents installers D2/D3 + prompt/wiki/Claude/Pi-shell slices D4 | Opt-in explicit-source seed/link helpers and explicit-policy session/wrapper mechanisms; no personal payloads, permission defaults or recipes |
+| bb-app | `packages.x86_64-linux.bb-app` (pinned bb Server + `host-daemon`, MIT) |
 
 P3 is not complete. Remaining application implementations, immutable CLI integration,
 deployment export and VPS host/installer acceptance still require migration. Private integration is managed separately by
@@ -539,6 +540,12 @@ Exporter 1.0.0 retains the original verified source/vendor hashes and recipe.
 Upstream license is MIT; no complete upstream/dependency security audit is
 implied. The standalone package enables no service and upstream listens on
 `:9550` by default: callers must choose safe listen/API flags explicitly.
+
+`packages.x86_64-linux.bb-app` (`modules/programs/bb-app/package.nix`) pins the
+public npm release of `bb-app` (Server + `host-daemon`, MIT) with a locked
+dependency tree and Node.js 24 wrappers (`bb-server`, `bb-host-daemon`, `bb`).
+It contains no credentials, host policy or systemd units; callers configure
+loopback binding, mTLS, worker isolation and synchronous Server/daemon updates.
 
 ## Pi packages and installers (S1a)
 

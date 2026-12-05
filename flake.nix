@@ -9,6 +9,7 @@
       pkgs = nixpkgs2605.legacyPackages.${system};
       renderer = pkgs.callPackage ./modules/nixos/xray-render-package.nix { };
       exporter = pkgs.callPackage ./modules/nixos/xray-exporter-package.nix { };
+      bbApp = pkgs.callPackage ./modules/programs/bb-app/package.nix { };
       # Guards depend on the domains they inspect, not the entire Git tree.
       guardSource = files: pkgs.lib.fileset.toSource {
         root = ./.;
@@ -257,6 +258,7 @@
         xray-render = renderer;
         xray-exporter = exporter;
         vps-installer-tools = pkgs.callPackage ./modules/nixos/vps-installer-tools.nix { };
+        bb-app = bbApp;
       };
 
       checks.${system} = {
