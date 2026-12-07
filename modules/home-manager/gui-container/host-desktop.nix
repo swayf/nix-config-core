@@ -3,6 +3,7 @@
 {
   gcnt,
   browserProfiles,
+  camoufoxPackages ? null,
   commandName ? "gcnt",
   egressLabel ? "US",
   lib,
@@ -12,10 +13,19 @@ let
   # The default instance keeps its existing desktop IDs and labels.
   idPrefix = if commandName == "gcnt" then "gui-container" else commandName;
   label = lib.toUpper commandName;
+  firefoxIcon = "${pkgs.firefox}/share/icons/hicolor/128x128/apps/firefox.png";
+  camoufoxIcon =
+    if camoufoxPackages != null && (camoufoxPackages.icon or null) != null then
+      camoufoxPackages.icon
+    else if camoufoxPackages != null && (camoufoxPackages.browser.displayVersion or null) != null then
+      "${camoufoxPackages.browser}/lib/camoufox-bin-${camoufoxPackages.browser.displayVersion}/browser/chrome/icons/default/default128.png"
+    else
+      firefoxIcon;
   icons = {
-    firefox = "${pkgs.firefox}/share/icons/hicolor/128x128/apps/firefox.png";
+    firefox = firefoxIcon;
     brave = "${pkgs.brave}/share/icons/hicolor/128x128/apps/brave-browser.png";
     chrome = "${pkgs.google-chrome}/share/icons/hicolor/128x128/apps/google-chrome.png";
+    camoufox = camoufoxIcon;
   };
   entry = name: command: icon: {
     inherit name icon;

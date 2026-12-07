@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Included by writeShellApplication; GUI_* values are supplied by Nix.
 set -E
 umask 077
@@ -12,16 +13,17 @@ if (( $# )); then shift; fi
 cli=${GUI_COMMAND:-gcnt}
 egress=${GUI_EGRESS_LABEL:-US}
 usage() {
-  echo "Usage: $cli {up|down|rebuild|update|shell|firefox [ARG...]|brave [ARG...]|chrome [ARG...]|PROFILE [ARG...]|profiles [firefox|brave|chrome]|exec COMMAND...|status|stats|logs|doctor|check|help}"
+  echo "Usage: $cli {up|down|rebuild|update|shell|firefox [ARG...]|brave [ARG...]|chrome [ARG...]|PROFILE [ARG...]|profiles [firefox|brave|chrome|camoufox]|exec COMMAND...|status|stats|logs|doctor|check|geo-check [PROFILE]|help}"
 }
 case "$command" in
   up|down|rebuild|update|status|stats|logs|doctor|check|shell|help|--help|-h) (( $# == 0 )) || { echo "Unexpected arguments for $command" >&2; exit 2; } ;;
   profiles)
-    (( $# <= 1 )) && [[ ${1-firefox} == firefox || ${1-firefox} == brave || ${1-firefox} == chrome ]] || {
-      echo "Usage: $cli profiles [firefox|brave|chrome]" >&2; exit 2;
+    (( $# <= 1 )) && [[ ${1-firefox} == firefox || ${1-firefox} == brave || ${1-firefox} == chrome || ${1-firefox} == camoufox ]] || {
+      echo "Usage: $cli profiles [firefox|brave|chrome|camoufox]" >&2; exit 2;
     }
     ;;
   exec) (( $# )) || { echo "Usage: $cli exec COMMAND [ARG...]" >&2; exit 2; } ;;
+  geo-check) ;;
   firefox|brave|chrome) set -- "$command" "$@"; command='exec' ;;
   *)
     # Only declared profiles are shortcuts; never execute arbitrary command names.
@@ -40,9 +42,11 @@ esac
 case "$command" in
   profiles)
     printf 'BROWSER\tPROFILE\n'
-    for browser in firefox brave chrome; do
+    for browser in firefox brave chrome camoufox; do
       [[ $# == 0 || $1 == "$browser" ]] || continue
-      printf '%s\tdefault\n' "$browser"
+      if [[ $browser != camoufox ]]; then
+        printf '%s\tdefault\n' "$browser"
+      fi
       while read -r profile_browser profile; do
         if [[ $profile_browser == "$browser" && -n $profile ]]; then
           printf '%s\t%s\n' "$browser" "$profile"
@@ -61,10 +65,11 @@ case "$command" in
       '  exec     Run an application as a host Wayland/WSLg window, or any command.' \
       '  firefox/brave/chrome [ARG...]  Launch a browser with its default profile.' \
       '  PROFILE [ARG...]  Launch a declared browser profile; built-in commands take precedence.' \
-      '  profiles [firefox|brave|chrome]  List default and declared profiles by browser; no container needed.' \
+      '  profiles [firefox|brave|chrome|camoufox]  List default and declared profiles by browser; no container needed.' \
       '  down     Remove containers, not persistent data.' \
       '  status/stats/logs  Inspect containers, CPU/RAM or logs.' \
       "  doctor/check      Check host prerequisites or $egress egress." \
+      "  geo-check [PROFILE]  Verify $egress exit GeoIP against sandbox/profile settings (read-only)." \
       "  All except help/profiles/update clean stopped $cli containers and unused old $cli images."
     if [[ -n ${GUI_BROWSER_PROFILES:-} ]]; then
       printf '  Profiles: %s\n' "$GUI_BROWSER_PROFILES"
@@ -447,5 +452,13 @@ case "$command" in
     echo "Host $egress listener:"
     curl --noproxy '' --proxy "$GUI_PROXY" --fail --max-time 20 https://api.ipify.org
     echo
+    ;;
+  geo-check)
+    if ! running "$work" || ! running "$gateway"; then
+      echo "Run $cli up first." >&2; exit 1
+    fi
+    flock -u 9
+    exec 9>&-
+    exec "$GUI_PODMAN" exec --user=1000:1000 "$work" /bin/gcnt-geo-check "$@"
     ;;
 esac

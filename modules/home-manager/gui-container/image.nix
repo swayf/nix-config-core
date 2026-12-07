@@ -5,7 +5,9 @@
   gpu,
   browserProfiles ? { },
   browserPolicies ? { firefox = { }; brave = { }; chrome = { }; },
+  camoufoxPackages ? null,
   timeZone ? "UTC",
+  locale ? "en-US",
   imageName ? "localhost/hm-gui",
 }:
 assert builtins.match "[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*" timeZone != null;
@@ -38,7 +40,7 @@ let
     ];
   };
   applications = import ./applications.nix {
-    inherit pkgs lib browserProfiles;
+    inherit pkgs lib browserProfiles camoufoxPackages timeZone locale;
     firefoxPolicies = browserPolicies.firefox;
   };
   execApp = pkgs.writeShellScript "gui-exec" (builtins.readFile ./exec.sh);
@@ -167,6 +169,7 @@ pkgs.dockerTools.streamLayeredImage {
       "XDG_CONFIG_DIRS=/etc/xdg"
       "LANG=en_US.UTF-8"
       "TZ=${timeZone}"
+      "GUI_LOCALE=${locale}"
       "TZDIR=${pkgs.tzdata}/share/zoneinfo"
       "LOCALE_ARCHIVE=${locales}/lib/locale/locale-archive"
       "FONTCONFIG_FILE=${fonts}"

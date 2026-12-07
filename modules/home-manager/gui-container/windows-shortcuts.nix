@@ -11,11 +11,19 @@ let
   gcnt = lib.findFirst (
     p: (p.name or "") == commandName
   ) (throw "windows-shortcuts requires gui-container") config.home.packages;
+  camoufoxPackages = cfg.camoufoxPackages or null;
   # Default command name keeps the existing Windows shortcut IDs and labels.
   entries = import ./host-desktop.nix {
-    inherit gcnt lib pkgs;
+    inherit gcnt lib pkgs camoufoxPackages;
     inherit (cfg) browserProfiles;
   };
+  camoufoxIcon =
+    if camoufoxPackages != null && (camoufoxPackages.icon or null) != null then
+      camoufoxPackages.icon
+    else if camoufoxPackages != null && (camoufoxPackages.browser.displayVersion or null) != null then
+      "${camoufoxPackages.browser}/lib/camoufox-bin-${camoufoxPackages.browser.displayVersion}/browser/chrome/icons/default/default128.png"
+    else
+      entries.gui-container-firefox.icon;
   # These Exec strings contain only fixed words and validated profile names.
   commands = lib.mapAttrs (
     _: entry: lib.splitString " " (lib.removePrefix "${gcnt}/bin/gcnt " entry.exec)
@@ -56,17 +64,25 @@ let
               profileName = lib.removePrefix "gui-container-profile-" id;
               profile = cfg.browserProfiles.${profileName} or null;
               # Host theme names/custom paths need not exist at build time. Windows
-              # profile shortcuts therefore use their browser's portable icon.
+              # profile shortcuts use Nix store icon overrides when provided, or
+              # fall back to the browser package's portable icon (and Firefox icon).
               icon =
                 if profile == null then
                   entry.icon
+                else if (profile.icon or null) != null && lib.hasPrefix builtins.storeDir profile.icon then
+                  profile.icon
+                else if profile.browser == "camoufox" then
+                  camoufoxIcon
                 else
                   entries.${
                     if profile.browser == "chrome" then "gui-container-chrome" else "gui-container-${profile.browser}"
                   }.icon;
+              fallbackIcon = entries.gui-container-firefox.icon;
             in
             ''
-              magick ${lib.escapeShellArg icon} -define icon:auto-resize=128,64,48,32,16 "$out/${id}.ico"
+              icon_src=${lib.escapeShellArg icon}
+              if [[ ! -f $icon_src ]]; then icon_src=${lib.escapeShellArg fallbackIcon}; fi
+              magick "$icon_src" -define icon:auto-resize=128,64,48,32,16 "$out/${id}.ico"
             ''
           ) entries
         )}

@@ -83,6 +83,27 @@ class WindowsShortcutsTest(unittest.TestCase):
         self.assertEqual(len(captures), 1)
         self.assertNotIn("__PAYLOAD__", captures[0])
 
+    def test_camoufox_profile_shortcut_payload(self):
+        camoufox_icon = self.root / "camoufox.ico"
+        camoufox_icon.write_bytes(b"camoufox icon fixture")
+        self.manifest["applications"].append(
+            dict(
+                id="gui-container-profile-fox-peter",
+                name="GCNT · Camoufox · Peter",
+                icon=str(camoufox_icon),
+            )
+        )
+        result = shortcuts.request(self.manifest, "NixOS")
+        apps = {app["id"]: app for app in result["applications"]}
+        self.assertIn("gui-container-profile-fox-peter", apps)
+        self.assertNotIn("gui-container-camoufox", apps)
+        camou = apps["gui-container-profile-fox-peter"]
+        self.assertEqual(base64.b64decode(camou["icon"]), b"camoufox icon fixture")
+        self.assertIn("[fox-peter]", camou["name"])
+        runtime = base64.b64decode(camou["arguments"].split()[-1]).decode("utf-16-le")
+        self.assertIn("'gui-container-profile-fox-peter'", runtime)
+        self.assertIn(shortcuts.ps_string(self.manifest["launcher"]), runtime)
+
     def test_profile_must_be_activated(self):
         manifest = self.root / "manifest.json"
         self.manifest["launcher"] = str(self.root / "not-installed")

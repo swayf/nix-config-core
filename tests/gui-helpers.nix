@@ -5,8 +5,8 @@ let
   source = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions (map (name: resources + "/${name}") [
-      "launcher.sh" "session.sh" "exec.sh" "windows-shortcuts.py"
-      "test-launcher.py" "test-session.py" "test-windows-shortcuts.py"
+      "launcher.sh" "session.sh" "exec.sh" "windows-shortcuts.py" "geo-check.py"
+      "test-launcher.py" "test-session.py" "test-windows-shortcuts.py" "test-geo-check.py"
     ]);
   };
 in pkgs.runCommand "gui-helper-contracts" {
@@ -21,5 +21,6 @@ in pkgs.runCommand "gui-helper-contracts" {
   python3 ${source}/modules/home-manager/gui-container/test-launcher.py
   python3 ${source}/modules/home-manager/gui-container/test-session.py
   python3 ${source}/modules/home-manager/gui-container/test-windows-shortcuts.py
+  python3 ${source}/modules/home-manager/gui-container/test-geo-check.py
   touch $out
 ''

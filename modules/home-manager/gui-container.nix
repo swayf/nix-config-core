@@ -17,7 +17,7 @@ let
       };
   image = import ./gui-container/image.nix {
     inherit pkgs lib;
-    inherit (cfg) packages browserProfiles browserPolicies timeZone;
+    inherit (cfg) packages browserProfiles browserPolicies camoufoxPackages timeZone locale;
     imageName = "localhost/${cfg.containerName}";
     gpu = cfg.graphics.autoDetect || cfg.graphics.renderDevice != null;
   };
@@ -46,6 +46,7 @@ let
       export GUI_STATE=${lib.escapeShellArg cfg.stateDirectory}
       export GUI_SHARED=${lib.escapeShellArg cfg.sharedDirectory}
       export GUI_TIME_ZONE=${lib.escapeShellArg cfg.timeZone}
+      export GUI_LOCALE=${lib.escapeShellArg cfg.locale}
       export GUI_BROWSER_PROFILES=${lib.escapeShellArg (lib.concatStringsSep " " (builtins.attrNames cfg.browserProfiles))}
       export GUI_BROWSER_PROFILE_LIST=${lib.escapeShellArg (
         lib.concatStringsSep "\n" (lib.mapAttrsToList (name: profile: "${profile.browser} ${name}") cfg.browserProfiles)
@@ -144,6 +145,40 @@ in
       example = "America/Chicago";
       description = "IANA time zone for container applications, independent of the host. Uses tzdata for daylight-saving transitions and is printed on stderr before startup.";
     };
+    locale = lib.mkOption {
+      type = lib.types.strMatching "[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*";
+      default = "en-US";
+      example = "en-US";
+      description = "Default BCP 47 locale tag for container profiles that support locale spoofing (e.g. Camoufox), unless overridden per profile.";
+    };
+    camoufoxPackages = lib.mkOption {
+      type = lib.types.nullOr (
+        lib.types.submodule {
+          options = {
+            browser = lib.mkOption {
+              type = lib.types.package;
+              description = "Camoufox browser package providing bin/camoufox (with bundled fonts, fontconfig and version metadata).";
+            };
+            python = lib.mkOption {
+              type = lib.types.package;
+              description = "Python package providing bin/python3 with the offline camoufox fingerprint generator installed.";
+            };
+            icon = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "Optional default icon path for Camoufox desktop/Windows launchers; null resolves from the browser package with fallback to Firefox.";
+            };
+          };
+        }
+      );
+      default = null;
+      description = ''
+        Optional caller-supplied Camoufox packages (browser binary and offline Python
+        fingerprint generator). Required when any browserProfiles entry uses
+        browser = "camoufox". Kept external so nix-config-core stays free of
+        camoufox-nix flake inputs.
+      '';
+    };
     flakeOutput = lib.mkOption {
       type = lib.types.str;
       default = "gcnt";
@@ -212,6 +247,7 @@ in
                   "firefox"
                   "brave"
                   "chrome"
+                  "camoufox"
                 ];
                 description = "Browser to launch inside the container.";
               };
@@ -232,7 +268,11 @@ in
               };
               color = lib.mkOption {
                 type = lib.types.strMatching "#[0-9a-fA-F]{6}";
-                default = if config.browser == "firefox" then "#ff9e64" else "#7dcfff";
+                default =
+                  if config.browser == "firefox" || config.browser == "camoufox" then
+                    "#ff9e64"
+                  else
+                    "#7dcfff";
                 description = "Legacy panel accent color, retained for compatibility; unused by host desktop launchers.";
               };
               extraArgs = lib.mkOption {
@@ -249,7 +289,72 @@ in
                   ]
                 );
                 default = { };
-                description = "Firefox preferences written to this profile's user.js on launch. Not supported for Brave or Chrome.";
+                description = "Firefox preferences written to user.js (Firefox) or passed via CAMOU_PREFS_* (Camoufox, excluding fingerprint-conflicting prefs). Not supported for Brave or Chrome.";
+              };
+              os = lib.mkOption {
+                type = lib.types.enum [
+                  "windows"
+                  "macos"
+                  "linux"
+                ];
+                default = "windows";
+                description = "Target OS for Camoufox fingerprint generation (defaults to \"windows\"). Only supported when browser = \"camoufox\".";
+              };
+              blockWebrtc = lib.mkOption {
+                type = lib.types.bool;
+                default = true;
+                description = "Block WebRTC in Camoufox (defaults to true). Only supported when browser = \"camoufox\".";
+              };
+              screen = {
+                minWidth = lib.mkOption {
+                  type = lib.types.ints.positive;
+                  default = 1920;
+                  description = "Minimum screen width for Camoufox fingerprint generation (defaults to 1920).";
+                };
+                minHeight = lib.mkOption {
+                  type = lib.types.ints.positive;
+                  default = 1080;
+                  description = "Minimum screen height for Camoufox fingerprint generation (defaults to 1080).";
+                };
+                maxWidth = lib.mkOption {
+                  type = lib.types.nullOr lib.types.ints.positive;
+                  default = null;
+                  description = "Optional maximum screen width for Camoufox fingerprint generation.";
+                };
+                maxHeight = lib.mkOption {
+                  type = lib.types.nullOr lib.types.ints.positive;
+                  default = null;
+                  description = "Optional maximum screen height for Camoufox fingerprint generation.";
+                };
+              };
+              locale = lib.mkOption {
+                type = lib.types.nullOr (lib.types.strMatching "[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*");
+                default = null;
+                example = "en-US";
+                description = "Optional BCP 47 locale tag override for this Camoufox profile; null inherits programs.gui-container.locale.";
+              };
+              geolocation = lib.mkOption {
+                type = lib.types.nullOr (
+                  lib.types.submodule {
+                    options = {
+                      latitude = lib.mkOption {
+                        type = lib.types.number;
+                        description = "Latitude in decimal degrees [-90, 90].";
+                      };
+                      longitude = lib.mkOption {
+                        type = lib.types.number;
+                        description = "Longitude in decimal degrees [-180, 180].";
+                      };
+                      accuracy = lib.mkOption {
+                        type = lib.types.nullOr lib.types.number;
+                        default = null;
+                        description = "Optional positive geolocation accuracy in meters.";
+                      };
+                    };
+                  }
+                );
+                default = null;
+                description = "Optional explicit geolocation spoof for Camoufox; null leaves geolocation unset without network lookups.";
               };
             };
           }
@@ -298,10 +403,75 @@ in
         message = "gui-container browserProfiles names must contain only letters, digits, underscores and hyphens, starting with a letter or digit.";
       }
       {
-        assertion = lib.all (profile: profile.browser == "firefox" || profile.firefoxSettings == { }) (
-          builtins.attrValues cfg.browserProfiles
-        );
-        message = "gui-container browserProfiles.firefoxSettings is only supported for Firefox.";
+        assertion = lib.all (
+          profile: builtins.elem profile.browser [ "firefox" "camoufox" ] || profile.firefoxSettings == { }
+        ) (builtins.attrValues cfg.browserProfiles);
+        message = "gui-container browserProfiles.firefoxSettings is only supported for Firefox and Camoufox.";
+      }
+      {
+        assertion =
+          !(lib.any (profile: profile.browser == "camoufox") (builtins.attrValues cfg.browserProfiles))
+          || cfg.camoufoxPackages != null;
+        message = "gui-container browserProfiles with browser = \"camoufox\" require programs.gui-container.camoufoxPackages.";
+      }
+      {
+        assertion =
+          let
+            conflictingCamoufoxPref =
+              key:
+              builtins.elem key [
+                "media.peerconnection.enabled"
+                "intl.locale.requested"
+                "permissions.default.geo"
+                "gfx.bundled-fonts.activate"
+                "webgl.disabled"
+              ]
+              || key == "privacy.resistFingerprinting"
+              || lib.hasPrefix "privacy.resistFingerprinting." key
+              || key == "privacy.fingerprintingProtection"
+              || lib.hasPrefix "privacy.fingerprintingProtection." key;
+          in
+          lib.all (
+            profile:
+            profile.browser != "camoufox"
+            || !(lib.any conflictingCamoufoxPref (builtins.attrNames profile.firefoxSettings))
+          ) (builtins.attrValues cfg.browserProfiles);
+        message = "gui-container Camoufox browserProfiles.firefoxSettings must not set fingerprint-conflicting preferences (privacy.resistFingerprinting*, privacy.fingerprintingProtection*, media.peerconnection.enabled, intl.locale.requested, permissions.default.geo, gfx.bundled-fonts.activate, webgl.disabled).";
+      }
+      {
+        assertion = lib.all (
+          profile:
+          profile.browser == "camoufox"
+          || (
+            profile.os == "windows"
+            && profile.blockWebrtc
+            && profile.screen.minWidth == 1920
+            && profile.screen.minHeight == 1080
+            && profile.screen.maxWidth == null
+            && profile.screen.maxHeight == null
+            && profile.locale == null
+            && profile.geolocation == null
+          )
+        ) (builtins.attrValues cfg.browserProfiles);
+        message = "gui-container browserProfiles Camoufox options (os, blockWebrtc, screen, locale, geolocation) are only supported when browser = \"camoufox\".";
+      }
+      {
+        assertion = lib.all (
+          profile:
+          (profile.screen.maxWidth == null || profile.screen.maxWidth >= profile.screen.minWidth)
+          && (profile.screen.maxHeight == null || profile.screen.maxHeight >= profile.screen.minHeight)
+          && (
+            profile.geolocation == null
+            || (
+              profile.geolocation.latitude >= -90
+              && profile.geolocation.latitude <= 90
+              && profile.geolocation.longitude >= -180
+              && profile.geolocation.longitude <= 180
+              && (profile.geolocation.accuracy == null || profile.geolocation.accuracy > 0)
+            )
+          )
+        ) (builtins.attrValues cfg.browserProfiles);
+        message = "gui-container browserProfiles screen bounds (max >= min) or geolocation coordinates/accuracy are out of range.";
       }
       {
         assertion =
@@ -334,7 +504,7 @@ in
     ];
     xdg.desktopEntries = import ./gui-container/host-desktop.nix {
       inherit gcnt lib pkgs;
-      inherit (cfg) browserProfiles commandName;
+      inherit (cfg) browserProfiles camoufoxPackages commandName;
       egressLabel = cfg.proxy.label;
     };
   };

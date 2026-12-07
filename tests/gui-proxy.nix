@@ -37,6 +37,42 @@ let
       };
     } ];
   };
+  camoufoxMissingPkgs = enabled.extendModules {
+    modules = [ {
+      programs.gui-container.browserProfiles.fox-peter.browser = "camoufox";
+    } ];
+  };
+  mockCamoufoxPkg = pkgs.writeShellScriptBin "camoufox" "exit 0";
+  mockCamoufoxPy = pkgs.python3;
+  camoufoxConfigured = enabled.extendModules {
+    modules = [ {
+      programs.gui-container = {
+        timeZone = "America/Los_Angeles";
+        locale = "en-US";
+        camoufoxPackages = {
+          browser = mockCamoufoxPkg;
+          python = mockCamoufoxPy;
+        };
+        browserProfiles.fox-peter = {
+          browser = "camoufox";
+          firefoxSettings."browser.startup.homepage" = "about:blank";
+        };
+      };
+    } ];
+  };
+  camoufoxBadPref = camoufoxConfigured.extendModules {
+    modules = [ {
+      programs.gui-container.browserProfiles.fox-peter.firefoxSettings."privacy.resistFingerprinting" = true;
+    } ];
+  };
+  firefoxBadCamoufoxOpt = enabled.extendModules {
+    modules = [ {
+      programs.gui-container.browserProfiles.firefox-personal = {
+        browser = "firefox";
+        os = "macos";
+      };
+    } ];
+  };
   applications = policies: import ../modules/home-manager/gui-container/applications.nix {
     inherit pkgs lib;
     browserProfiles = profiled.config.programs.gui-container.browserProfiles;
@@ -53,7 +89,9 @@ let
       && zoned.config.programs.gui-container.timeZone == "America/Chicago"
       && lib.hasInfix "export GUI_TIME_ZONE=${lib.escapeShellArg "UTC"}\n" (launcher enabled).text
       && lib.hasInfix "export GUI_TIME_ZONE=${lib.escapeShellArg "America/Chicago"}\n" (launcher zoned).text
+      && lib.hasInfix "export GUI_LOCALE=${lib.escapeShellArg "en-US"}\n" (launcher enabled).text
       && lib.hasInfix "GUI container timezone: %s" (launcher zoned).text
+      && (applications { }).geoCheck.name == "gcnt-geo-check"
       && lib.hasInfix "export GUI_BROWSER_PROFILES=${lib.escapeShellArg ""}\n" (launcher enabled).text
       && lib.hasInfix "export GUI_BROWSER_PROFILES=${lib.escapeShellArg "chrome-work firefox-personal personal"}\n" (launcher profiled).text
       && lib.hasInfix "export GUI_BROWSER_PROFILE_LIST=${lib.escapeShellArg ""}\n" (launcher enabled).text
@@ -83,7 +121,19 @@ let
       && builtins.attrNames disabled.config.sops.secrets == [ ]
       && !(disabled.config.systemd.user.services ? mihomo);
     failClosed = !(builtins.tryEval missing.activationPackage.drvPath).success
-      && failures enabled == [ ] && failures disabled == [ ];
+      && failures enabled == [ ] && failures disabled == [ ]
+      && c.programs.gui-container.camoufoxPackages == null
+      && c.programs.gui-container.locale == "en-US"
+      && !(builtins.tryEval camoufoxMissingPkgs.activationPackage.drvPath).success
+      && failures camoufoxConfigured == [ ]
+      && camoufoxConfigured.config.programs.gui-container.browserProfiles.fox-peter.os == "windows"
+      && camoufoxConfigured.config.programs.gui-container.browserProfiles.fox-peter.blockWebrtc
+      && camoufoxConfigured.config.programs.gui-container.browserProfiles.fox-peter.screen.minWidth == 1920
+      && camoufoxConfigured.config.programs.gui-container.browserProfiles.fox-peter.screen.minHeight == 1080
+      && camoufoxConfigured.config.programs.gui-container.browserProfiles.fox-peter.locale == null
+      && camoufoxConfigured.config.programs.gui-container.browserProfiles.fox-peter.geolocation == null
+      && !(builtins.tryEval camoufoxBadPref.activationPackage.drvPath).success
+      && !(builtins.tryEval firefoxBadCamoufoxOpt.activationPackage.drvPath).success;
     generation = lib.hasSuffix ".drv" enabled.activationPackage.drvPath;
   };
 in {

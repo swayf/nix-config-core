@@ -112,6 +112,7 @@ elif a[0] == "exec":
         status = int(os.environ.get("TEST_SESSION_FAIL", "0"))
         if status: s["containers"]["hm-gui"]["running"] = False
     else:
+        status = int(os.environ.get("TEST_EXEC_STATUS", "0"))
         print("command output")
 elif a[0] == "stats": print("resource counters")
 elif a[0] == "logs": print("container logs")
@@ -432,11 +433,11 @@ sys.exit(status)
         })
 
     def test_inspection_and_down_commands_automatically_clean(self):
-        for command in ("status", "stats", "logs", "doctor", "check", "down"):
+        for command in ("status", "stats", "logs", "doctor", "check", "geo-check", "down"):
             with self.subTest(command=command):
                 self.cleanup_fixture()
                 result = self.launch(command)
-                if command not in ("doctor", "check"):
+                if command not in ("doctor", "check", "geo-check"):
                     self.ok(result)
                 self.assertEqual(set(self.data()["containers"]), {"other", "hm-gui-other"})
                 self.assert_clean_images()
@@ -901,6 +902,127 @@ sys.exit(status)
         self.assertEqual(self.data()["containers"], {})
         self.assertFalse(list(self.store.iterdir()))
         self.assertEqual((profile / "marker").read_text(), "persist")
+
+    def test_profiles_camoufox_lists_only_declared_profiles_without_default(self):
+        env = {k: v for k, v in self.env.items() if not k.startswith("GUI_")}
+        env["GUI_BROWSER_PROFILE_LIST"] = (
+            "firefox personal\ncamoufox fox-peter\ncamoufox fox-zheka\nchrome work"
+        )
+        all_result = self.ok(self.launch("profiles", env=env))
+        self.assertEqual(
+            all_result.stdout,
+            "BROWSER\tPROFILE\n"
+            "firefox\tdefault\nfirefox\tpersonal\n"
+            "brave\tdefault\n"
+            "chrome\tdefault\nchrome\twork\n"
+            "camoufox\tfox-peter\ncamoufox\tfox-zheka\n",
+        )
+        self.assertNotIn("camoufox\tdefault", all_result.stdout)
+
+        only_camoufox = self.ok(self.launch("profiles", "camoufox", env=env))
+        self.assertEqual(
+            only_camoufox.stdout,
+            "BROWSER\tPROFILE\ncamoufox\tfox-peter\ncamoufox\tfox-zheka\n",
+        )
+
+        empty_env = {k: v for k, v in self.env.items() if not k.startswith("GUI_")}
+        empty_camoufox = self.ok(self.launch("profiles", "camoufox", env=empty_env))
+        self.assertEqual(empty_camoufox.stdout, "BROWSER\tPROFILE\n")
+        self.assertEqual(self.data()["calls"], [])
+        self.assertFalse((self.root / "state").exists())
+
+    def test_unnamed_camoufox_command_is_rejected_and_named_profile_runs(self):
+        env = dict(
+            self.env,
+            GUI_BROWSER_PROFILES="fox-peter",
+            GUI_BROWSER_PROFILE_LIST="camoufox fox-peter",
+        )
+        rejected = self.launch("camoufox", env=env)
+        self.assertEqual(rejected.returncode, 2)
+        self.assertNotIn("camoufox [ARG...]", rejected.stderr)
+        self.assertFalse((self.root / "state").exists())
+        self.assertEqual(self.data()["calls"], [])
+
+        help_out = self.ok(self.launch("help", env=env)).stdout
+        self.assertIn("profiles [firefox|brave|chrome|camoufox]", help_out)
+        self.assertNotIn("camoufox [ARG...]", help_out)
+
+        self.cleanup_fixture(running=True)
+        launched = self.ok(
+            self.launch("fox-peter", "https://example.invalid/a b", "", env=env)
+        )
+        self.assertEqual(launched.stdout, "command output\n")
+        self.assertEqual(
+            self.data()["calls"][-1],
+            [
+                "exec",
+                "-i",
+                "--user=1000:1000",
+                "hm-gui",
+                "/opt/gui/exec",
+                "gcnt-profile-fox-peter",
+                "https://example.invalid/a b",
+                "",
+            ],
+        )
+
+    def test_geo_check_requires_running_container_and_runs_readonly_inside(self):
+        self.cleanup_fixture(running=False)
+        stopped = self.launch("geo-check")
+        self.assertEqual(stopped.returncode, 1)
+        self.assertIn("Run gcnt up first.", stopped.stderr)
+        self.assertFalse(any(c[0] in ("load", "create", "start", "exec") for c in self.data()["calls"]))
+        self.assertFalse((self.root / "state/home").exists())
+
+        env = dict(self.env, GUI_BROWSER_PROFILES="geo-check fox-peter")
+        help_out = self.ok(self.launch("help", env=env)).stdout
+        self.assertIn("geo-check [PROFILE]", help_out)
+        self.assertIn("Verify US exit GeoIP against sandbox/profile settings (read-only).", help_out)
+
+        for args in (
+            (),
+            ("fox-peter",),
+            ("fox-peter", "--max-distance-km", "50"),
+            ("--url", "https://example.invalid/geo", "fox-peter"),
+        ):
+            with self.subTest(args=args):
+                self.cleanup_fixture(running=True)
+                res = self.ok(self.launch("geo-check", *args, env=env))
+                self.assertEqual(res.stdout, "command output\n")
+                self.assertEqual(
+                    self.data()["calls"][-1],
+                    ["exec", "--user=1000:1000", "hm-gui", "/bin/gcnt-geo-check", *args],
+                )
+                self.assertFalse(any(c[0] in ("load", "create", "start") for c in self.data()["calls"]))
+
+        # Non-zero exit from gcnt-geo-check (e.g. mismatch or network error) propagates cleanly.
+        self.cleanup_fixture(running=True)
+        mismatch = self.launch("geo-check", "fox-peter", env=dict(env, TEST_EXEC_STATUS="1"))
+        self.assertEqual(mismatch.returncode, 1)
+        self.assertEqual(
+            self.data()["calls"][-1],
+            ["exec", "--user=1000:1000", "hm-gui", "/bin/gcnt-geo-check", "fox-peter"],
+        )
+
+        # Colliding profile name remains reachable via explicit exec gcnt-profile-geo-check.
+        self.cleanup_fixture(running=True)
+        self.ok(self.launch("exec", "gcnt-profile-geo-check", env=env))
+        self.assertEqual(
+            self.data()["calls"][-1],
+            ["exec", "-i", "--user=1000:1000", "hm-gui", "/opt/gui/exec", "gcnt-profile-geo-check"],
+        )
+
+    def test_store_mount_adaptation_points_remain_unique(self):
+        text = self.launcher.read_text(encoding="utf-8")
+        adaptation_points = (
+            "  load_images\n  remove_containers\n",
+            '"${audio_args[@]}" "${device_args[@]}" "$GUI_IMAGE_REF"',
+            "  down) remove_containers; cleanup_unused ;;",
+            "Creating GUI container; first keep-id setup may take several minutes.",
+        )
+        for marker in adaptation_points:
+            with self.subTest(marker=marker):
+                self.assertEqual(text.count(marker), 1)
 
     def test_gateway_and_session_failures_cleanup(self):
         self.require_devices()

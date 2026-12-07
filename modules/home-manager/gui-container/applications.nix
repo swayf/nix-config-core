@@ -3,6 +3,9 @@
   lib,
   browserProfiles,
   firefoxPolicies ? { },
+  camoufoxPackages ? null,
+  timeZone ? "UTC",
+  locale ? "en-US",
 }:
 let
   firefox = if firefoxPolicies == { } then pkgs.firefox else
@@ -23,7 +26,7 @@ let
         ".config/google-chrome"
       ]
       ++ lib.mapAttrsToList (name: _: ".local/share/gcnt/browser-profiles/${name}") (
-        lib.filterAttrs (_: profile: profile.browser != "firefox") browserProfiles
+        lib.filterAttrs (_: profile: builtins.elem profile.browser [ "brave" "chrome" ]) browserProfiles
       )
     )}; do
       for name in SingletonLock SingletonCookie SingletonSocket; do
@@ -40,9 +43,26 @@ let
         lib.concatStringsSep "\n" (
           lib.mapAttrsToList (
             key: value: "user_pref(${builtins.toJSON key}, ${builtins.toJSON value});"
-          ) profile.firefoxSettings
+          ) (profile.firefoxSettings or { })
         )
         + "\n"
+      );
+      camoufoxConfig = pkgs.writeText "gui-camoufox-${name}-config.json" (
+        builtins.toJSON {
+          os = profile.os or "windows";
+          timezone = timeZone;
+          locale = if (profile.locale or null) != null then profile.locale else locale;
+          blockWebrtc = profile.blockWebrtc or true;
+          screen = {
+            minWidth = profile.screen.minWidth or 1920;
+            minHeight = profile.screen.minHeight or 1080;
+            maxWidth = profile.screen.maxWidth or null;
+            maxHeight = profile.screen.maxHeight or null;
+          };
+          geolocation = profile.geolocation or null;
+          extraArgs = profile.extraArgs or [ ];
+          firefoxSettings = profile.firefoxSettings or { };
+        }
       );
     in
     pkgs.writeShellScriptBin "gcnt-profile-${name}" ''
@@ -59,19 +79,48 @@ let
             cp ${preferences} "$temporary"
             mv -f -- "$temporary" "$profile/user.js"
             trap - EXIT
-            exec ${firefox}/bin/firefox ${lib.escapeShellArgs profile.extraArgs} \
+            exec ${firefox}/bin/firefox ${lib.escapeShellArgs (profile.extraArgs or [ ])} \
               --no-remote --profile "$profile" "$@"
+          ''
+        else if profile.browser == "camoufox" then
+          assert lib.assertMsg (camoufoxPackages != null)
+            "gui-container camoufox profiles require camoufoxPackages.";
+          ''
+            exec ${camoufoxPackages.python}/bin/python3 ${./camoufox-launch.py} \
+              --config ${camoufoxConfig} \
+              --profile "$profile" \
+              --executable ${lib.escapeShellArg "${camoufoxPackages.browser}/bin/camoufox"} \
+              -- "$@"
           ''
         else
           ''
-            exec ${if profile.browser == "chrome" then "${chrome}/bin/chrome" else "${brave}/bin/brave"} ${lib.escapeShellArgs profile.extraArgs} \
+            exec ${if profile.browser == "chrome" then "${chrome}/bin/chrome" else "${brave}/bin/brave"} ${lib.escapeShellArgs (profile.extraArgs or [ ])} \
               --user-data-dir="$profile" "$@"
           ''
       }
     ''
   ) browserProfiles;
+  geoCheckManifest = pkgs.writeText "gui-geo-check-manifest.json" (
+    builtins.toJSON {
+      inherit timeZone locale;
+      profiles = lib.mapAttrs (
+        _: profile: {
+          inherit (profile) browser;
+          locale = if (profile.locale or null) != null then profile.locale else locale;
+          localeOverride = profile.locale or null;
+          geolocation = profile.geolocation or null;
+          os = if profile.browser == "camoufox" then profile.os or "windows" else null;
+        }
+      ) browserProfiles;
+    }
+  );
+  geoCheck = pkgs.writeShellScriptBin "gcnt-geo-check" ''
+    exec ${pkgs.python3}/bin/python3 ${./geo-check.py} \
+      --manifest ${geoCheckManifest} \
+      "$@"
+  '';
 in
 {
-  inherit firefox brave chrome profileLaunchers resetChromiumLocks;
-  packages = [ (lib.hiPrio brave) chrome ] ++ builtins.attrValues profileLaunchers;
+  inherit firefox brave chrome geoCheck profileLaunchers resetChromiumLocks;
+  packages = [ (lib.hiPrio brave) chrome geoCheck ] ++ builtins.attrValues profileLaunchers;
 }
