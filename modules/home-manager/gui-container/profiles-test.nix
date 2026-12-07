@@ -86,7 +86,7 @@ let
           ${pkgs.python3}/bin/python3 -c '
         import json, os
         data = {k: v for k, v in os.environ.items()
-                if k.startswith("CAMOU_CONFIG_") or k.startswith("CAMOU_PREFS_") or k in ("FONTCONFIG_FILE", "TZ")}
+                if k.startswith("CAMOU_CONFIG_") or k.startswith("CAMOU_PREFS_") or k in ("FONTCONFIG_FILE", "TZ", "LD_LIBRARY_PATH")}
         open(os.environ["TEST_ENV"], "w").write(json.dumps(data, sort_keys=True))
         '
         fi
@@ -642,6 +642,7 @@ in
         export TEST_LAUNCHED="$TMPDIR/camoufox-launched"
         rm -f "$TEST_ENV" "$TEST_GEN_COUNT" "$TEST_LAUNCHED"
         CAMOU_CONFIG_99='stale-config' CAMOU_PREFS_99='stale-prefs' FONTCONFIG_FILE='/stale/fonts.conf' \
+          LD_LIBRARY_PATH='/existing/lib:${lib.getLib pkgs.libglvnd}/lib:/existing/lib' \
           ${camoufoxDesktop.profileLaunchers.smoke-camoufox}/bin/gcnt-profile-smoke-camoufox --headless 'https://example.invalid/a b'
         python3 - <<'PY'
         import json, os
@@ -676,6 +677,13 @@ in
         assert 'CAMOU_CONFIG_99' not in env
         assert 'CAMOU_PREFS_99' not in env
         assert env['TZ'] == 'America/Los_Angeles'
+        ld_entries = env['LD_LIBRARY_PATH'].split(':')
+        assert len(ld_entries) == len(set(ld_entries)), ld_entries
+        assert '${lib.getLib pkgs.libglvnd}/lib' in ld_entries, ld_entries
+        assert '${lib.getLib pkgs.libgbm}/lib' in ld_entries, ld_entries
+        assert '${lib.getLib pkgs.wayland}/lib' in ld_entries, ld_entries
+        assert '${lib.getLib pkgs.libpulseaudio}/lib' in ld_entries, ld_entries
+        assert ld_entries[-1] == '/existing/lib', ld_entries
         fc_path = Path(env['FONTCONFIG_FILE'])
         assert fc_path.is_file()
         fc_text = fc_path.read_text(encoding='utf-8')

@@ -307,7 +307,20 @@ def load_or_create_record(profile_dir, cfg):
     return record
 
 
-def build_launch_environment(executable, cfg, record):
+def merge_library_paths(*paths):
+    seen = set()
+    merged = []
+    for raw in paths:
+        if not raw:
+            continue
+        for entry in str(raw).split(":"):
+            if entry and entry not in seen:
+                seen.add(entry)
+                merged.append(entry)
+    return ":".join(merged)
+
+
+def build_launch_environment(executable, cfg, record, library_path=None):
     DefaultAddons, launch_options, _, _ = _load_camoufox_api()
     camou_config = {"timezone": cfg["timezone"]}
     geo = cfg["geolocation"]
@@ -339,6 +352,10 @@ def build_launch_environment(executable, cfg, record):
     child_env["TZ"] = cfg["timezone"]
     for key, value in options.get("env", {}).items():
         child_env[key] = str(value)
+    if library_path:
+        merged_ld = merge_library_paths(library_path, child_env.get("LD_LIBRARY_PATH"))
+        if merged_ld:
+            child_env["LD_LIBRARY_PATH"] = merged_ld
     return child_env
 
 
@@ -355,6 +372,11 @@ def parse_args(argv):
     parser.add_argument("--config", required=True, help="Path to JSON profile config.")
     parser.add_argument("--profile", required=True, help="Path to persistent profile directory.")
     parser.add_argument("--executable", required=True, help="Path to camoufox binary.")
+    parser.add_argument(
+        "--library-path",
+        default="",
+        help="Optional colon-separated library path prepended to child LD_LIBRARY_PATH.",
+    )
     parsed = parser.parse_args(own_argv)
     return parsed, browser_args
 
@@ -376,7 +398,7 @@ def main(argv=None):
     profile_dir = Path(parsed.profile)
     profile_dir.mkdir(parents=True, exist_ok=True)
     record = load_or_create_record(profile_dir, cfg)
-    child_env = build_launch_environment(executable, cfg, record)
+    child_env = build_launch_environment(executable, cfg, record, library_path=parsed.library_path)
     argv_exec = [
         executable,
         *cfg["extraArgs"],

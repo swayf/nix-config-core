@@ -4,6 +4,19 @@
   browserProfiles,
   firefoxPolicies ? { },
   camoufoxPackages ? null,
+  camoufoxLibraryPath ? lib.makeLibraryPath [
+    pkgs.libglvnd
+    pkgs.libgbm
+    pkgs.wayland
+    pkgs.libdrm
+    pkgs.libva
+    pkgs.pciutils
+    pkgs.libpulseaudio
+    pkgs.pipewire
+    pkgs.alsa-lib
+    pkgs.vulkan-loader
+    pkgs.ffmpeg-headless
+  ],
   timeZone ? "UTC",
   locale ? "en-US",
 }:
@@ -90,6 +103,7 @@ let
               --config ${camoufoxConfig} \
               --profile "$profile" \
               --executable ${lib.escapeShellArg "${camoufoxPackages.browser}/bin/camoufox"} \
+              --library-path ${lib.escapeShellArg camoufoxLibraryPath} \
               -- "$@"
           ''
         else
