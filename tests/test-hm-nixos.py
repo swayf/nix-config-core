@@ -35,9 +35,10 @@ with open(os.environ["TRACE"], "a") as f:
     f.write(json.dumps({"kind": kind, "args": args,
                         "label": os.environ.get("HM_BOOT_LABEL")}) + "\\n")
 if kind == "nixos-rebuild" and args[:2] == ["list-generations", "--json"]:
-    print(json.dumps([{"generation": 2, "date": "2026-11-10 10:00:00",
+    print(json.dumps([{"generation": gen, "date": "2026-11-10 10:00:00",
         "nixosVersion": "26.05", "kernelVersion": "6.12",
-        "specialisations": [], "current": True}]))
+        "specialisations": ["lts-fallback"] if gen == 1 else [], "current": gen == 2}
+        for gen in (1, 2)]))
 if kind == "nix" and args[:1] == ["build"]:
     print("/fake/toplevel")
 if kind == "sudo" and os.environ.get("SUDO_FAIL"):
@@ -101,6 +102,8 @@ class NixosBackendTests(unittest.TestCase):
     def test_help_lists_only_nixos_commands(self):
         out = self.run_hm("--help").stdout
         self.assertIn("NixOS fixture", out)
+        self.assertIn("boot [args] ", out)
+        self.assertIn("boot --rollback ", out)
         self.assertIn("rollback [ID] ", out)
         for word in ("news", "mark", "unmark", "HM_PROFILE)", "HM_MARKS"):
             self.assertNotIn("  " + word + " ", out, word)
@@ -126,6 +129,27 @@ class NixosBackendTests(unittest.TestCase):
         self.assertEqual(event["args"][:4], ["switch", "--sudo", "--flake", f"{self.home}#fixture"])
         self.assertEqual(event["args"][4:], ["--impure", "--show-trace"])
         self.assertRegex(event["label"], r"^fixture-change-\d\d:\d\d$")
+
+    def test_boot_uses_switch_build_options_without_activation(self):
+        self.env["HM_CORE_FLAKE"] = str(self.core)
+        (self.core / "new.nix").write_text("{ }\n")
+        result = self.run_hm("boot", "--show-trace")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("new.nix", result.stderr)
+        sudo, build = self.events()
+        self.assertEqual((sudo["kind"], sudo["args"]), ("sudo", ["-v"]))
+        self.assertEqual(build["kind"], "nixos-rebuild")
+        self.assertEqual(build["args"], ["boot", "--sudo", "--flake", f"{self.home}#fixture",
+            "--override-input", "core", "git+" + self.core.as_uri(), "--no-write-lock-file",
+            "--impure", "--show-trace"])
+        self.assertRegex(build["label"], r"^initial-fixture-\d\d:\d\d$")
+
+    def test_boot_rollback_needs_no_core_or_build(self):
+        self.env["HM_CORE_FLAKE"] = str(self.root / "missing")
+        result = self.run_hm("boot", "--rollback")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.events(), [{"kind": "nixos-rebuild",
+            "args": ["boot", "--sudo", "--rollback"], "label": None}])
 
     def test_commit_without_tag_flag_creates_no_tag(self):
         (self.home / "note").write_text("x\n")
@@ -172,7 +196,7 @@ class NixosBackendTests(unittest.TestCase):
         self.assertIn("new.nix", result.stderr)
 
     def test_mark_is_refused_before_pull_or_build(self):
-        for cmd in ("switch", "pull"):
+        for cmd in ("switch", "boot", "pull"):
             with self.subTest(cmd=cmd):
                 result = self.run_hm(cmd, "stable")
                 self.assertEqual(result.returncode, 1)
@@ -200,15 +224,38 @@ class NixosBackendTests(unittest.TestCase):
         self.assertEqual(diff["args"], ["store", "diff-closures", "/run/current-system",
                                         "/fake/toplevel"])
 
-    def test_generations_table_has_label_column(self):
-        result = self.run_hm("generations")
+    def test_generations_distinguishes_running_and_boot_including_specialisation(self):
+        self.wrapper.write_text(self.wrapper.read_text()
+            .replace("/nix/var/nix/profiles/system", "$HOME/system")
+            .replace("/run/current-system", "$HOME/current-system"))
+        old, new, lts = (self.root / name for name in ("old", "new", "lts"))
+        for path in (old, new, lts):
+            path.mkdir()
+        (old / "nixos-version").write_text("old-label-26.05\n")
+        (old / "specialisation").mkdir()
+        (old / "specialisation/lts-fallback").symlink_to(lts)
+        (self.root / "system-1-link").symlink_to(old)
+        (self.root / "system-2-link").symlink_to(new)
+        current = self.root / "current-system"
+        for active in (old, lts, new):
+            with self.subTest(active=active):
+                current.unlink(missing_ok=True)
+                current.symlink_to(active)
+                result = self.run_hm("generations")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                header, first, second = result.stdout.splitlines()
+                self.assertEqual(header.split()[-3:], ["Running", "Boot", "Метка"])
+                self.assertEqual(first.split()[-4:], ["lts-fallback",
+                    "-" if active == new else "yes", "-", "old-label"])
+                self.assertEqual(second.split()[-4:], ["-",
+                    "yes" if active == new else "-", "yes", "-"])
+
+    def test_generations_json_is_unmodified(self):
+        result = self.run_hm("generations", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
-        header, row = result.stdout.splitlines()
-        self.assertTrue(header.startswith("Generation") and header.endswith("Метка"))
-        self.assertNotIn("Revision", header)
-        self.assertEqual(len(row.split()), 8)
-        self.assertTrue(row.startswith("2 ") and row.endswith("-"))
-        self.run_hm("generations", "--json")
+        rows = json.loads(result.stdout)
+        self.assertEqual([row["current"] for row in rows], [False, True])
+        self.assertNotIn("running", rows[0])
         self.assertEqual(self.events()[-1]["args"], ["list-generations", "--json"])
 
 

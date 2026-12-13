@@ -55,6 +55,15 @@ class PluginTests(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout),
                          [["save", "--profile", "with space"], str(self.flake), "alice-kde"])
 
+    def test_boot_is_reserved_for_nixos(self):
+        (self.root / "hm-boot").symlink_to(self.root / "hm-demo")
+        self.assertNotIn("  boot ", self.run_hm("--help").stdout)
+        for args in ((), ("--rollback",)):
+            with self.subTest(args=args):
+                result = self.run_hm("boot", *args)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("только для NixOS", result.stderr)
+
     def test_missing_plugin_is_unknown_command(self):
         result = self.run_hm("absent")
         self.assertEqual(result.returncode, 1)

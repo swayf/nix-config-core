@@ -76,7 +76,7 @@ _hm_system_generations() {
     id=${${link:t}#system-}
     id=${id%-link}
     if [[ $id == $cur ]]; then
-      gens+=("${id}:системное поколение (текущее)")
+      gens+=("${id}:системное поколение (по умолчанию при загрузке)")
     else
       gens+=("${id}:системное поколение")
     fi
@@ -99,6 +99,7 @@ _hm() {
   if [[ $_hm_backend == nixos ]]; then
     cmds+=(
       'switch:nixos-rebuild switch, метка загрузки из темы коммита'
+      'boot:выбрать новую систему для следующей загрузки без перезагрузки'
       'generations:системные поколения с метками загрузки'
       'rollback:вернуться на системное поколение'
     )
@@ -129,6 +130,14 @@ _hm() {
     case ${words[2]} in
       rollback|diff-closures)
         (( CURRENT == 3 )) && _hm_system_generations
+        return
+        ;;
+      boot)
+        if (( CURRENT == 3 )); then
+          local -a opts=('--rollback:выбрать предыдущее поколение для следующей загрузки')
+          _describe -t options 'hm boot' opts && return
+        fi
+        _default
         return
         ;;
       switch|pull|build|generations)

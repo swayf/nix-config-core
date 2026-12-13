@@ -1,6 +1,6 @@
 # Shared Home Manager helper; profiles select their output and checkout path.
 # backend = "nixos" serves a host where Home Manager is a NixOS module: the
-# git commands stay, build/switch/generations go to nixos-rebuild.
+# git commands stay, build/switch/boot/generations go to nixos-rebuild.
 {
   config,
   lib,
@@ -35,7 +35,7 @@ in
       default = "standalone";
       description = ''
         standalone: hm builds and activates homeConfigurations.<profile> with the
-        home-manager CLI. nixos: Home Manager is a NixOS module; build, switch,
+        home-manager CLI. nixos: Home Manager is a NixOS module; build, switch, boot,
         rollback, generations and diff-closures act on
         nixosConfigurations.<nixosHost> and the system profile.
       '';
@@ -49,8 +49,8 @@ in
       type = lib.types.bool;
       default = false;
       description = ''
-        backend nixos: hm switch passes the commit subject (as an ASCII slug)
-        and the commit time of a clean checkout in HM_BOOT_LABEL and evaluates
+        backend nixos: hm switch and hm boot pass the commit subject (as an ASCII slug)
+        and the commit time of a clean checkout in HM_BOOT_LABEL and evaluate
         with --impure. The NixOS configuration decides how to use the variable.
       '';
     };
@@ -219,12 +219,14 @@ in
           build and activate (NixOS $host, Home Manager inside the system):
             build [args]           nixos-rebuild build
             switch [args]          nixos-rebuild switch (boot label from the commit subject)
+            boot [args]            set the boot default without activating or rebooting
+            boot --rollback        set the previous generation as the boot default
             pull [args]            git pull --ff-only, then switch
             update                 update the flake inputs and commit flake.lock
             diff-closures [ID]     closure diff: next build, or generation ID, vs the running system
 
           generations:
-            generations [args]     system generations with their boot labels
+            generations [args]     system generations, running system, boot default and labels
             rollback [ID]          back one system generation, or to ID
           EOF
             else
@@ -470,9 +472,16 @@ in
               prepare_build "$@"
               home-manager news --flake "$build_flake#$profile" "''${core_args[@]}" "''${build_args[@]}"
               ;;
-            switch)
+            switch | boot)
+              if [[ $cmd == boot && $backend != nixos ]]; then
+                echo "hm boot: только для NixOS; здесь standalone Home Manager." >&2
+                exit 1
+              fi
               if [[ $backend == nixos ]]; then
                 reject_mark "$@"
+                if [[ $cmd == boot && ''${1:-} == --rollback ]]; then
+                  exec nixos-rebuild boot --sudo "$@"
+                fi
                 prepare_nixos
                 warn_untracked
                 label_args=()
@@ -492,7 +501,7 @@ in
                 sudo -v
                 # --sudo: built as the user (root would refuse a Git checkout it
                 # does not own), elevated only to activate.
-                exec nixos-rebuild switch --sudo --flake "$flake#$host" \
+                exec nixos-rebuild "$cmd" --sudo --flake "$flake#$host" \
                   "''${core_args[@]}" "''${label_args[@]}" "$@"
               fi
 
@@ -567,21 +576,30 @@ in
                   exec nixos-rebuild list-generations "$@"
                 fi
                 {
+                  # .current tracks the system profile, which boot changes immediately.
                   printf '%s\t' Generation Build-date "NixOS version" Kernel \
-                    Specialisation Current
+                    Specialisation Running Boot
                   printf '%s\n' "Метка"
                   nixos-rebuild list-generations --json \
                     | jq -r '.[] | [.generation, .date, .nixosVersion, .kernelVersion,
                         (.specialisations | join(",") | if . == "" then "-" else . end),
-                        .current] | @tsv' \
-                    | while IFS=$'\t' read -r gen date version kernel spec current; do
-                        label="$(cat "$system_profile-$gen-link/nixos-version" 2> /dev/null || true)"
+                        (if .current then "yes" else "-" end)] | @tsv' \
+                    | while IFS=$'\t' read -r gen date version kernel spec boot; do
+                        generation="$system_profile-$gen-link"
+                        running=-
+                        for candidate in "$generation" "$generation"/specialisation/*; do
+                          if [[ $candidate -ef /run/current-system ]]; then
+                            running=yes
+                            break
+                          fi
+                        done
+                        label="$(cat "$generation/nixos-version" 2> /dev/null || true)"
                         label="''${label%-"$version"}"
                         if [[ -z $label || $label == "$version" ]]; then
                           label="-"
                         fi
                         printf '%s\t' "$gen" "$date" "$version" "$kernel" \
-                          "$spec" "$current"
+                          "$spec" "$running" "$boot"
                         printf '%s\n' "$label"
                       done
                 } | column -t -s $'\t'
