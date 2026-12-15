@@ -50,8 +50,16 @@ in
       default = false;
       description = ''
         backend nixos: hm switch and hm boot pass the commit subject (as an ASCII slug)
-        and the commit time of a clean checkout in HM_BOOT_LABEL and evaluate
-        with --impure. The NixOS configuration decides how to use the variable.
+        and the commit time of a clean checkout to the NixOS configuration.
+      '';
+    };
+    bootLabelInput = lib.mkOption {
+      type = lib.types.str;
+      default = "";
+      description = ''
+        With bootLabel, override this non-flake input with a file containing the
+        label, keeping system evaluation pure. Empty preserves the legacy
+        HM_BOOT_LABEL and --impure interface.
       '';
     };
   };
@@ -77,6 +85,7 @@ in
           backend=${lib.escapeShellArg cfg.backend}
           host=${lib.escapeShellArg (if cfg.nixosHost == null then "" else cfg.nixosHost)}
           boot_label_enabled=${if cfg.bootLabel then "1" else "\"\""}
+          boot_label_input=${lib.escapeShellArg (cfg.bootLabelInput or "")}
           flake=${lib.escapeShellArg cfg.flakePath}
           profile=${lib.escapeShellArg cfg.profile}
           flake="''${HM_FLAKE:-$flake}"
@@ -486,13 +495,22 @@ in
                 warn_untracked
                 label_args=()
                 if [[ -n $boot_label_enabled ]]; then
+                  unset HM_BOOT_LABEL
                   label="$(boot_label)"
                   if [[ -n $label ]]; then
                     echo "hm: метка в меню загрузки: $label" >&2
-                    export HM_BOOT_LABEL="$label"
-                    label_args=(--impure)
-                  else
-                    unset HM_BOOT_LABEL
+                    if [[ -n $boot_label_input ]]; then
+                      # The same label must give the same input URL across invocations.
+                      label_file="$(nix eval --raw --argstr label "$label" --expr \
+                        '{ label }: { file = builtins.toFile "hm-boot-label" label; }' file)"
+                      label_args=(--override-input "$boot_label_input" "path:$label_file")
+                      if [[ -z $core_flake ]]; then
+                        label_args+=(--no-write-lock-file)
+                      fi
+                    else
+                      export HM_BOOT_LABEL="$label"
+                      label_args=(--impure)
+                    fi
                   fi
                 fi
                 # Ask for the password now, while the user is at the terminal,

@@ -10,12 +10,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def script(boot_label):
+def script(boot_label, label_input=""):
     module = ROOT / "modules/home-manager/shell/hm.nix"
     expression = f'''let m = import {module} {{
       config.programs.hm = {{
         flakePath = "/unused"; coreFlakePath = null; profile = "unused";
         backend = "nixos"; nixosHost = "fixture"; bootLabel = {"true" if boot_label else "false"};
+        bootLabelInput = {json.dumps(label_input)};
       }};
       lib.escapeShellArg = s: "'" + s + "'";
       pkgs = {{ git = null; coreutils = null; jq = null; util-linux = null;
@@ -49,7 +50,8 @@ if kind == "sudo" and os.environ.get("SUDO_FAIL"):
 class NixosBackendTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.scripts = {True: script(True), False: script(False)}
+        cls.scripts = {True: script(True), False: script(False),
+                       "input": script(True, "hm-boot-label")}
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix="hm-nixos-")
@@ -143,6 +145,44 @@ class NixosBackendTests(unittest.TestCase):
             "--override-input", "core", "git+" + self.core.as_uri(), "--no-write-lock-file",
             "--impure", "--show-trace"])
         self.assertRegex(build["label"], r"^initial-fixture-\d\d:\d\d$")
+
+    def test_label_input_is_pure_and_stable_with_or_without_core(self):
+        self.use_script("input")
+        # Use the real store for the label only. sudo and nixos-rebuild stay mocked.
+        (self.root / "bin/nix").unlink()
+        self.env["HM_BOOT_LABEL"] = "stale"
+        stamp = self.git(self.home, "log", "-1", "--format=%cd", "--date=format-local:%H:%M")
+        for action in ("switch", "boot"):
+            result = self.run_hm(action, "--show-trace")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.env["HM_CORE_FLAKE"] = str(self.core)
+        _, switch, _, boot = self.events()
+        self.assertIn("hm-boot-label", switch["args"])
+        path = switch["args"][switch["args"].index("hm-boot-label") + 1]
+        self.assertTrue(path.startswith("path:/nix/store/"))
+        self.assertEqual(Path(path.removeprefix("path:")).read_text(), "initial-fixture-" + stamp)
+        for event, action in ((switch, "switch"), (boot, "boot")):
+            self.assertIsNone(event["label"])
+            args = event["args"]
+            self.assertEqual(args[:4], [action, "--sudo", "--flake", f"{self.home}#fixture"])
+            self.assertNotIn("--impure", args)
+            self.assertEqual(args.count("--no-write-lock-file"), 1)
+            self.assertEqual(args[-1], "--show-trace")
+            i = args.index("hm-boot-label")
+            self.assertEqual(args[i-1:i+2], ["--override-input", "hm-boot-label", path])
+        self.assertEqual(boot["args"][4:7], ["--override-input", "core", "git+" + self.core.as_uri()])
+
+    def test_label_input_omitted_for_dirty_core(self):
+        self.use_script("input")
+        self.env["HM_CORE_FLAKE"] = str(self.core)
+        self.env["HM_BOOT_LABEL"] = "stale"
+        (self.core / "flake.nix").write_text("{}\n")
+        result = self.run_hm("switch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        _, event = self.events()
+        self.assertIsNone(event["label"])
+        self.assertNotIn("--impure", event["args"])
+        self.assertNotIn("hm-boot-label", event["args"])
 
     def test_boot_rollback_needs_no_core_or_build(self):
         self.env["HM_CORE_FLAKE"] = str(self.root / "missing")
