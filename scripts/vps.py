@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Native VLESS/REALITY + WARP VPS provisioning and explicit operations.
+"""OBSOLETE: legacy vps-vless CLI, superseded by the neutral-host vps CLI; scheduled for removal.
+
+Native VLESS/REALITY + WARP VPS provisioning and explicit operations.
 
 probe inventories remotely and optionally authorizes a temporary SSH key with
 consent; plan probes REALITY candidates when needed; check is local. secrets

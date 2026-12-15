@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""VLESS-profile operations: local configuration first, explicit remote apply.
+"""OBSOLETE: legacy vps-vless CLI operations, superseded by the neutral-host vps CLI; scheduled for removal.
+
+VLESS-profile operations: local configuration first, explicit remote apply.
 
 Loaded by vps.py so provisioning and operations share tool/error handling.
 List reads desired public configuration, not deployed state, and never decrypts.

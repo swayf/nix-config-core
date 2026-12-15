@@ -78,7 +78,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## VPS CLI API (local B3)
+## VPS CLI API (local B3) [OBSOLETE]
+
+> **OBSOLETE:** Legacy `vps-vless` CLI (`lib.mkVpsCli`, `scripts/vps.py`, `scripts/vps-vless-ops.py`) is deprecated and superseded by the neutral-host `vps` CLI. Do not use these commands (`vps-vless`, `status`, `logs`, `apply`, etc.) for current VPS operations; this API and section are scheduled for cleanup/removal.
 
 `lib.mkVpsCli { pkgs; sourcePolicy; coreRevision; coreNarHash; clientProviders ? null; }` builds
 `vps-vless` with the caller's package set and an immutable tool/core pin.
