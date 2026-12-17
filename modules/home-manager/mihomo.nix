@@ -70,7 +70,7 @@ let
       health-check:
         enable: true
         url: https://cp.cloudflare.com/generate_204
-        interval: 300
+        interval: 900
   '';
 
   ownProvider = lib.removeSuffix "\n" ''
@@ -80,7 +80,7 @@ let
       health-check:
         enable: true
         url: https://cp.cloudflare.com/generate_204
-        interval: 300
+        interval: 900
   '';
 
   proxyProviders = lib.concatStringsSep "\n\n" (
@@ -606,7 +606,7 @@ in
               type: url-test${lib.optionalString (providers == []) "\n    proxies: [ REJECT ]"}
               use: [ ${lib.concatStringsSep ", " providers} ]
               url: https://cp.cloudflare.com/generate_204
-              interval: 300
+              interval: 900
               tolerance: 50
 
           rules:
