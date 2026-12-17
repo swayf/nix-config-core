@@ -164,6 +164,7 @@
       lib.mkDesktopShellTools = import ./modules/home-manager/shell/tools.nix;
       lib.mkDesktopChecks = import ./tests/desktop.nix;
       lib.xrayMonitoringRules = import ./modules/nixos/xray-monitoring-rules.nix;
+      lib.mkMihomoFixedEgress = import ./modules/home-manager/mihomo-fixed-egress.nix;
       lib.mkAgentsSoftware = import ./modules/home-manager/agents-container/software.nix;
       lib.mkAgentsPackages = import ./modules/home-manager/agents-container/packages.nix;
       lib.mkAgentsNoticeBundle = import ./modules/home-manager/agents-container/notice-bundle.nix;
